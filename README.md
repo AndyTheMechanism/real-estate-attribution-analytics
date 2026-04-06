@@ -2,16 +2,31 @@
 
 A Power BI report that models the full lead conversion funnel — from website form submission to CRM lead to closed deal — and resolves campaign attribution across two priority tiers for a premium real estate developer operating across residential and commercial segments.
 
-## 📊 Project Overview
+## 📊 The Problem
 
-Standard cost-per-lead metrics break down in real estate marketing: UTM parameters in the CRM are often incomplete, leads arrive through multiple touchpoints simultaneously, and the gap between first contact and deal close can span weeks. This project solves the attribution problem with a two-level waterfall model that combines CRM data with web analytics session IDs — and quantifies exactly how much volume each tier recovers.
+Marketing attribution in premium real estate is structurally broken. Unlike e-commerce where a click leads to a purchase in the same session, real estate deals involve weeks of deliberation, multiple touchpoints, and offline interactions. The specific data challenges:
 
-### Key Features:
-* **Two-Tier Attribution Waterfall:** Priority 1 (direct UTM match in CRM) + Priority 2 (web analytics client ID join via Last Click), fully implemented in Power Query M and independently validated in Python.
-* **Interactive Attribution Window:** A What-If Parameter slicer (7–30 days) re-evaluates Priority 2 attribution dynamically in DAX without re-running the ETL layer.
-* **Full Funnel Metrics:** Submit → Lead → Deal with cost efficiency (CPS, CPL, CPA), step-by-step conversion rates, and ROMI at each stage.
-* **Data Quality Transparency:** Unattributed volume is tracked, quantified, and surfaced at every level — not hidden or merged into totals.
-* **Python EDA Layer:** Pre-model data quality audit and attribution sensitivity analysis that validates model assumptions before the dashboard is built.
+* **Incomplete CRM tagging.** Only 23% of leads in the CRM carry a campaign identifier. The rest arrive via phone calls, walk-ins, aggregator platforms, and direct inquiries — with no digital trail.
+* **Disconnected data layers.** Web analytics (Yandex.Metrica) tracks form submissions with full UTM data. The CRM tracks leads and deals. But the two systems share only a single fragile key: the Metrica client ID — present in just 27% of CRM records.
+* **Partial revenue data.** Deal amounts (FinishPrice) are populated for only 17% of closed deals, making revenue-based metrics directionally useful but not exhaustive.
+
+The result: without a deliberate attribution model, 100% of advertising spend is visible but only a fraction of its downstream impact can be measured.
+
+---
+
+## 🧩 The Solution
+
+A two-tier attribution waterfall that maximizes coverage by combining CRM-native data with web analytics session matching:
+
+**Priority 1 — Direct CRM Attribution.** If a lead's UTMSource field matches a known Yandex.Direct campaign name → attribute directly. This is the highest-confidence signal: the CRM recorded the campaign at the point of lead creation.
+*Result: 743 leads attributed (9.2% of total).*
+
+**Priority 2 — Web Analytics Session Join.** If Priority 1 fails but the lead has a Metrica client ID → find the closest preceding form submission (Submit) by the same client within a configurable attribution window (default: 30 days, Last Click model). The campaign from that Submit is inherited by the lead.
+*Result: 355 additional leads attributed (4.4% of total).*
+
+**Combined:** 1,098 leads attributed out of 8,044 — a **48% lift** over CRM-only attribution. The remaining 86.3% are surfaced as an explicit data quality metric, not hidden.
+
+The attribution window is implemented as a **What-If Parameter** (7–30 days) that re-evaluates Priority 2 dynamically in DAX — no ETL re-run required.
 
 ---
 
@@ -38,6 +53,37 @@ Star schema with two dimension tables (`dim_Date`, `dim_Campaign`) and the Power
 Pre-model analysis from `03_notebooks/eda.ipynb`: data quality audit, attribution waterfall by tier, and sensitivity curve for the 7–30 day window parameter.
 ![Attribution Waterfall](06_images/attribution_waterfall.png)
 ![Window Sensitivity](06_images/window_sensitivity.png)
+
+---
+
+## 🧠 Key Findings
+
+### Attribution Model Performance
+The two-tier model resolves 1,098 of 8,044 leads (13.7%). Window sensitivity analysis confirms that the 7–30 day parameter range is analytically meaningful: expanding from 7 to 30 days increases attributed volume by ~12%, with diminishing marginal returns after day 20. Notably, all 10 site-attributed deals had a DaysDiff under 1 day — clients who submitted a form and became a lead almost immediately — suggesting that in premium real estate, the web-to-CRM handoff is near-instant for high-intent buyers.
+
+### Campaign Efficiency
+Among campaigns with both budget and attributed leads, the data reveals a clear pattern:
+
+* **Brand search campaigns** (e.g. `sell_search_..._brand_...`) deliver the lowest CPL (12K–66K ₽) and highest volume — the workhorse of the funnel.
+* **Geo and competitor campaigns** show CPL 3–10× higher (200K–600K ₽) but generate leads in niche segments where brand search has no reach.
+* **Network (display) campaigns** drive high lead volume (154 leads from one campaign) at moderate CPL (~20K ₽), but conversion to deal is lower (3.9% vs 21% for brand search).
+* **ROMI ranges from 1.89 to 254.70** across campaigns with revenue data — extreme variance is expected given that a single deal in premium real estate can exceed 500M ₽ against a campaign budget of 2–3M ₽.
+
+### Data Quality Signals
+* 86.3% of leads are unattributed — not a model failure, but a structural property of the CRM where most leads enter via phone, walk-in, or aggregator platforms without UTM parameters.
+* Revenue (FinishPrice) is populated for only 17% of deals. ROMI is therefore directionally useful but systematically understated. The dashboard shows ROMI only where Revenue > 0 to avoid misleading zeros.
+* Budget data covers Yandex.Direct only. Cost metrics (CPL, CPA, ROMI) are meaningful strictly within the paid search/display scope; organic and aggregator channels have no cost baseline.
+
+---
+
+## 💡 Recommendations
+
+If this were an operational dashboard (not a test assignment), the following actions would close the biggest gaps:
+
+1. **Integrate call tracking.** The 86% attribution gap is dominated by phone-originated leads. Connecting a call tracking system (e.g. Calltouch, CoMagic) to the CRM would recover a large share of currently invisible campaign impact.
+2. **Enforce UTM discipline in CRM.** Standardize UTMSource population at the point of lead creation — the 25% null rate in this field is a preventable data loss.
+3. **Populate FinishPrice consistently.** Revenue coverage at 17% makes ROMI unreliable at the campaign level. Even approximate deal values would dramatically improve financial reporting.
+4. **Expand budget data beyond Yandex.Direct.** Aggregator placements (CIAN, Avito), outdoor advertising, and email campaigns generate significant lead volume but have no cost data — making cross-channel efficiency comparison impossible.
 
 ---
 
@@ -73,12 +119,6 @@ Pre-model analysis from `03_notebooks/eda.ipynb`: data quality audit, attributio
    ```
 
 > The notebook reads data from `01_data/` and saves charts to `06_images/` using relative paths. No path configuration needed.
-
----
-
-## 🧠 Analytical Insights
-
-The two-tier model resolves **1,098 of 8,044 leads (13.7%)** — a **48% lift** over CRM-only attribution. Priority 2 (web analytics session ID matching) recovers leads that are completely invisible in a standard UTM-only model. Window sensitivity analysis confirms that the 7–30 day parameter range is analytically meaningful: expanding from 7 to 30 days increases attributed volume by ~12%, with diminishing marginal returns after day 20. The remaining 86.3% of unattributed leads reflects a structural property of the source CRM — most leads enter without UTM parameters — which the model surfaces as an operational data quality signal rather than treating as a reporting gap.
 
 ---
 
