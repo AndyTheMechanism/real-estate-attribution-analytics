@@ -1,10 +1,12 @@
+[Read in English](README.md) | [Читать на русском языке](README.ru.md)
+
 # Real Estate Attribution Analytics
 
 A Power BI report that models the full lead conversion funnel — from website form submission to CRM lead to closed deal — and resolves campaign attribution across two priority tiers for a premium real estate developer operating across residential and commercial segments.
 
 ## 📊 The Problem
 
-Marketing attribution in premium real estate is structurally broken. Unlike e-commerce where a click leads to a purchase in the same session, real estate deals involve weeks of deliberation, multiple touchpoints, and offline interactions. The specific data challenges:
+Standard cost-per-lead metrics break down in real estate marketing: UTM parameters in the CRM are often incomplete, leads arrive through multiple touchpoints simultaneously, and the gap between first contact and deal close can span weeks. The specific data challenges:
 
 * **Incomplete CRM tagging.** Only 23% of leads in the CRM carry a campaign identifier. The rest arrive via phone calls, walk-ins, aggregator platforms, and direct inquiries — with no digital trail.
 * **Disconnected data layers.** Web analytics (Yandex.Metrica) tracks form submissions with full UTM data. The CRM tracks leads and deals. But the two systems share only a single fragile key: the Metrica client ID — present in just 27% of CRM records.
