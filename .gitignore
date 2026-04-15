@@ -32,3 +32,8 @@ $RECYCLE.BIN/
 *.egg-info/
 dist/
 build/
+
+# Claude Code
+.claude/
+CLAUDE.md.local
+.claude/settings.local.json
