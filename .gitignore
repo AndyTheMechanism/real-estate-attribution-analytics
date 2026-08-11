@@ -33,7 +33,7 @@ $RECYCLE.BIN/
 dist/
 build/
 
-# Claude Code
+# Local editor and tool settings
 .claude/
 CLAUDE.md.local
 .claude/settings.local.json
