@@ -1,484 +1,396 @@
 """
-Synthetic Data Generator for Real Estate Attribution Portfolio Project
-Replaces all STONE-specific identifiers with fictional equivalents.
-Maintains referential integrity across tables.
+Synthetic data generator for the Real Estate Attribution project.
+
+WHY THIS SCRIPT WAS REWRITTEN
+-----------------------------
+The first version was a blacklist: it held a long list of known-sensitive
+tokens and rewrote them, letting everything else through untouched. Blacklists
+fail *open* - any string the rules did not anticipate reaches the output as-is.
+
+That is what happened here. The rules matched project and company tokens, so a
+value containing the developer's name was rewritten - but a campaign tag built
+only from generic words (action, channel, segment, placement, city) contains no
+such token, and 50 of 263 source values reached the published files verbatim.
+Timestamps had no rules at all and passed through at 100%.
+
+This version is a whitelist and fails *closed*:
+
+  * every distinct value of every sensitive column is mapped through an
+    explicit dictionary built from the source file;
+  * a small allowlist of generic bucket names is translated rather than
+    replaced, because they carry meaning the analysis depends on
+    ("direct visit" is 29% of all leads - it must stay recognisable);
+  * everything else is replaced with a generated name;
+  * nothing is passed through by default, and the script asserts a zero
+    overlap with the source before it exits.
+
+WHAT IS PRESERVED, AND WHY THE ANALYSIS STILL HOLDS
+---------------------------------------------------
+Campaign names are opaque join keys in this project: Power Query trims, cleans
+and lowercases them, then joins CRMLeads.UTMSource against the union of
+Budget.Name and Submit.UTMCampaign. Nothing parses them into parts. A
+one-to-one mapping applied to every file therefore preserves exactly:
+
+  * which leads match a known campaign and which do not (attribution coverage,
+    the main finding of the project);
+  * row counts, value frequencies and the shape of every distribution;
+  * referential integrity, including the *partial* overlaps that are part of
+    the data-quality story (899 of 924 deals resolve to a lead, 159 of 208
+    web clients resolve to a CRM lead).
+
+Dates are shifted by a constant whole number of weeks, so intervals,
+attribution windows, event ordering and weekday seasonality are untouched
+while absolute timestamps no longer match the source.
+
+USAGE
+-----
+    python generate_synthetic_data.py --source <dir> --out <dir>
+
+The source directory holds the original test-assignment files and is never
+part of this repository.
 """
 
-import sys
-import io
+import argparse
+import datetime
 import os
-import re
 import random
+import re
+import sys
+
 import openpyxl
-from openpyxl import Workbook
-from copy import copy
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+# Fixed seed: the same source always produces the same output.
+SEED = 42
 
-random.seed(42)
+# 52 weeks. A whole number of weeks keeps weekday alignment intact, which
+# matters because the daily budget table and lead volume both have a weekly
+# rhythm. A shift of, say, 400 days would silently distort that.
+DATE_SHIFT_DAYS = -364
 
-BASE = "c:/Users/andyt/Documents/Test Assignment - STONE/"
-OUT = "c:/Users/andyt/Documents/Test Assignment - STONE/Synthetic Data Source/"
-os.makedirs(OUT, exist_ok=True)
+# Files and the columns that need treatment.
+# kind: campaign | id | money | date | term | keep
+SCHEMA = {
+    "CRMLeads.xlsx": {
+        "LeadId": ("id", "lead"),
+        "DateCreate": ("date", None),
+        "ym_client_id": ("id", "client"),
+        "UTMSource": ("campaign", None),
+    },
+    "CRMDeals.xlsx": {
+        "CategoryNAme": ("term", None),
+        "LeadId": ("id", "lead"),
+        "DateCreate": ("date", None),
+        "DealId": ("id", "deal"),
+        "FinishPrice": ("money", 1000),
+    },
+    "Submit.xlsx": {
+        "UTMCampaign": ("campaign", None),
+        "watchID": ("id", "watch"),
+        "dateTime": ("date", None),
+        "clientID": ("id", "client"),
+    },
+    "Budget.xlsx": {
+        "Name": ("campaign", None),
+        "Date": ("date", None),
+        "Budget": ("money", 1),
+    },
+}
 
-# ==============================================================================
-# REPLACEMENT RULES
-# Order matters: most specific first, most general last.
-# ==============================================================================
+# Identifier shapes, so the output looks like the systems it claims to describe.
+# namespace -> (kind, length or range)
+ID_SHAPES = {
+    "lead": ("int", 900000, 999999),
+    "deal": ("int", 150000, 159999),
+    "client": ("digits", 19),   # Yandex.Metrica client id
+    "watch": ("digits", 18),    # Yandex.Metrica watch id
+}
 
-# 1. Project names (applied first so they don't get caught by company rules)
-# Use (?<![a-zA-Z]) / (?![a-zA-Z]) instead of \b so underscored contexts match.
-PROJECT_RULES = [
-    # Deal categories — compound forms first (must precede component word rules)
-    (r"Коммерческая недвижимость",  "Commercial"),
-    (r"Жилая недвижимость",         "Residential"),
-    # Khodynka variants — numbered first
-    (r"(?i)khodynka\s*1",          "westfield1"),
-    (r"(?i)khodynka\s*2",          "westfield2"),
-    (r"(?i)khodynka\s*3",          "westfield3"),
-    (r"(?i)khodynka",              "westfield"),
-    # Russian khodynka
-    (r"Ходынка 1",  "Westfield 1"),
-    (r"Ходынка 2",  "Westfield 2"),
-    (r"Ходынка 3",  "Westfield 3"),
-    (r"Ходынка",    "Westfield"),
-    # Sokolniki
-    (r"(?i)sokolniki",             "northpark"),
-    (r"Сокольники",                "Northpark"),
-    # Rise — use non-letter boundaries to match inside underscored slugs
-    (r"(?<![a-zA-Z])RISE(?![a-zA-Z])",  "ZENITH"),
-    (r"(?<![a-zA-Z])Rise(?![a-zA-Z])",  "Zenith"),
-    (r"(?<![a-zA-Z])rise(?![a-zA-Z])",  "zenith"),
-    # Grain
-    (r"(?<![a-zA-Z])Grain(?![a-zA-Z])", "Haven"),
-    (r"(?<![a-zA-Z])grain(?![a-zA-Z])", "haven"),
-    # Kaluzhskaya
-    (r"(?i)kaluzhskaya",           "meridian"),
-    (r"Калужская",                 "Meridian"),
-    # Towers
-    (r"(?i)towers",                "spire"),
-    (r"(?i)tower(?!s)",            "spire"),
-    # Dmitrovskaya
-    (r"(?i)dmitrovskaya",          "eastbridge"),
-    (r"Дмитровская",               "Eastbridge"),
-    (r"Дмитровский",               "Eastbridge"),
-    # Savelovskaya
-    (r"(?i)savelovskaya",          "northgate"),
-    (r"Савеловская",               "Northgate"),
-    (r"Савёловская",               "Northgate"),
-    # Leninskiy
-    (r"(?i)leninskiy",             "parkside"),
-    (r"Ленинский",                 "Parkside"),
-    # Rimskaya
-    (r"(?i)rimskaya",              "arcadia"),
-    (r"Римская",                   "Arcadia"),
-    # Kurskaya
-    (r"(?i)kurskaya",              "central"),
-    (r"Курская",                   "Central"),
-    # Mnevniki
-    (r"(?i)mnevniki1",             "riverside1"),
-    (r"(?i)mnevniki",              "riverside"),
-    (r"Мневники",                  "Riverside"),
-    # Tribeca
-    (r"(?i)tribeca",               "terrace"),
-    # Neogeo
-    (r"(?i)neogeo",                "vertex"),
-    # Internal campaign IDs (Yandex porg / hash codes)
-    (r"porg-5mes5br5",             "camp-3avn1qx8"),
-    (r"porg-uqaxr3nl",             "camp-7bpkm9yz"),
-    (r"(?<![a-zA-Z])porg(?![a-zA-Z])", "camp"),
-    (r"uqaxr3nl",                  "bvpkm7yz"),
+# Generic buckets: not client-specific, and the analysis leans on them.
+# Matched on the exact normalised value - a phrase that merely *starts* with
+# one of these (e.g. "Прямой заход Khodynka1") is client-specific and is
+# replaced like any other campaign.
+GENERIC_BUCKETS = {
+    "прямой заход": "direct visit",
+    "посетители без рекламной кампании": "visitors without campaign",
+    "seo google": "seo google",
+    "seo yandex": "seo yandex",
+    "заявки без скрипта": "untracked applications",
+    "электронная презентация": "digital presentation",
+    "брендирование площадки": "site branding",
+    "наружная реклама ( заборы + ветрозащита)": "outdoor advertising",
+    "google my business": "google my business",
+    "технический номер для лк": "technical account number",
+    "utm_campaign test": "utm campaign test",
+}
+
+# Deal categories: three values, translated rather than replaced.
+TERMS = {
+    "жилая недвижимость": "Residential",
+    "коммерческая недвижимость": "Commercial",
+    "аренда": "Rental",
+}
+
+# Vocabulary for generated campaign tags. Deliberately unrelated to the source
+# vocabulary: the point is that no token of the real taxonomy survives.
+VOCAB = [
+    ["offer", "lease", "promo", "general"],
+    ["display", "paid", "partner", "crm", "maps", "listing", "seo", "calltrack"],
+    ["business", "living", "mixed"],
+    ["units", "suites", "retail", "studio", "any"],
+    ["broad", "warm", "brand", "geo", "loyal"],
+    ["banner", "native", "video", "topslot", "fullscreen", "card", "feed"],
+    ["metro", "region", "nationwide"],
+    ["q1", "q2", "wk06", "wk08", "always"],
 ]
 
-# 2. Company name rules
-# Note: \b does NOT work between underscore and a letter (both are \w).
-# Use (?<![a-zA-Z]) / (?![a-zA-Z]) or explicit underscore anchors instead.
-COMPANY_RULES = [
-    # Long compound forms — most specific first
-    (r"(?i)stonebystonehedge",            "ardentbyardentgroup"),
-    (r"(?i)stone\s+by\s+stonehedge",      "Ardent by ArdentGroup"),
-    (r"(?i)stone\s+hedge",                "ArdentGroup"),
-    (r"(?i)stonehedge",                   "ardentgroup"),
-    # Domain/slug variants (must precede generic stone rule)
-    (r"(?i)stone-dom",                    "ardent-living"),
-    (r"(?i)stonedom",                     "ardent-living"),
-    (r"(?i)stoned0m",                     "ardent-living"),
-    (r"(?i)stone-rise",                   "ardent-zenith"),
-    (r"(?i)stone-realty",                 "ardent-realty"),
-    (r"(?i)stone-ru",                     "ardent-re"),
-    (r"(?i)stone-moscow",                 "ardent-moscow"),
-    (r"(?i)st0ne-dev",                    "ardent-dev"),
-    (r"(?i)st0ne-realty",                 "ardent-realty"),
-    (r"(?i)stonebrokers\.ru",             "ardentbrokers.com"),
-    # Abbreviation
-    (r"(?<![a-zA-Z])sbs(?![a-zA-Z])",    "ard"),
-    # Generic STONE → ARDENT (works in all contexts incl. _Stone_)
-    (r"STONE",                            "ARDENT"),
-    (r"Stone",                            "Ardent"),
-    (r"stone",                            "ardent"),
-    # Yandex integrated campaign IDs
-    (r"ardent-rise_1",                    "ardent-zenith_1"),   # in case stone-rise was caught above
-    (r"ardentbyardentgroup_4",            "ardentbyardentgroup_4"),
-    (r"ardent-living_2",                  "ardent-living_2"),
-]
 
-# 3. Platform / aggregator names
-PLATFORM_RULES = [
-    (r"Яндекс\.Директ",            "YaDirect"),
-    (r"Яндекс\.Карты",             "YaMaps"),
-    (r"Яндекс\.Недвижимость",      "YaRealty"),
-    (r"Яндекс Навигатор",          "YaNavigator"),
-    (r"Яндекс Карты",              "YaMaps"),
-    (r"Яндекс Карточка проекта",   "YaMaps Project Card"),
-    (r"Яндекс",                    "Yandex"),
-    (r"Я\.Недвижимость",           "YaRealty"),
-    (r"Я\.Карты",                  "YaMaps"),
-    (r"Я\.Директ",                 "YaDirect"),
-    (r"Яндек Навигатор",           "YaNavigator"),
-    (r"ЦИАН",                      "PropList"),
-    (r"Циан",                      "PropList"),
-    (r"циан",                      "proplist"),
-    (r"Авито",                     "Classifieds"),
-    (r"авито",                     "classifieds"),
-    (r"Авиасейлс",                 "TravelPlatform"),
-    (r"Домк Клик",                 "MortgagePortal"),
-    (r"Домclick",                  "MortgagePortal"),
-    (r"Domclick",                  "MortgagePortal"),
-    (r"VK Лидформы",               "VK LeadForms"),
-    (r"ВК",                        "VK"),
-    (r"Google my business",        "GoogleMyBusiness"),
-    (r"Google My Business",        "GoogleMyBusiness"),
-    (r"NG Google My Bissnes",       "GoogleMyBusiness"),
-    (r"БЦ ",                       "BC "),     # Business Center abbreviation
-]
-
-# 4. Russian marketing/real-estate terms
-TERM_RULES = [
-    (r"Агрегаторы",                          "Aggregators"),
-    (r"агрегаторы",                          "aggregators"),
-    (r"коммерция-продажа - Торговая галерея","commercial-sell Retail Gallery"),
-    (r"коммерция-продажа - Офисный блок",    "commercial-sell Office Block"),
-    (r"коммерция-продажа - Ритейл",          "commercial-sell Retail"),
-    (r"комерция-продажа - Ритейл",           "commercial-sell Retail"),
-    (r"коммерция[-_]продажа",                "commercial-sell"),
-    (r"комерция[-_]продажа",                 "commercial-sell"),
-    (r"торговая галерея",                    "retail gallery"),
-    (r"Торговая галерея",                    "Retail Gallery"),
-    (r"офисный блок",                        "office block"),
-    (r"Офисный блок",                        "Office Block"),
-    (r"офисный\xa0блок",                     "office block"),
-    (r"Офисы_крупные",                       "Offices_large"),
-    (r"офисы\(нарезка\)",                    "offices-unit"),
-    (r"офисы\(крупные\)",                    "offices-large"),
-    (r"офисы",                               "offices"),
-    (r"Офисы",                               "Offices"),
-    (r"офис продаж",                         "sales office"),
-    (r"Офис продаж",                         "Sales Office"),
-    (r"офис",                                "office"),
-    (r"Офис",                                "Office"),
-    (r"Ритейл",                              "Retail"),
-    (r"ритейл",                              "retail"),
-    (r"клиентский офис",                     "client office"),
-    (r"Клиентский офис",                     "Client Office"),
-    (r"аренда вторичная",                    "rent-secondary"),
-    (r"Аренда вторичная",                    "Rent-secondary"),
-    (r"аренда_",                             "rent_"),
-    (r"аренда",                              "rent"),
-    (r"Аренда",                              "Rent"),
-    (r"продажа",                             "sell"),
-    (r"Продажа",                             "Sell"),
-    (r"продаж",                              "sales"),
-    (r"жилая",                               "residential"),
-    (r"Жилая",                               "Residential"),
-    (r"квартира",                            "flat"),
-    (r"Квартира",                            "Flat"),
-    (r"ресторан",                            "restaurant"),
-    (r"кафе",                                "cafe"),
-    (r"ОСЗ",                                 "Standalone Building"),
-    (r"размещение",                          "listing"),
-    (r"Размещение",                          "Listing"),
-    (r"_размещение",                         "_listing"),
-    (r"Прямой заход",                        "Direct Visit"),
-    (r"прямой заход",                        "direct visit"),
-    (r"ПАРКИНГ",                             "PARKING"),
-    (r"Апартаменты",                         "Apartments"),
-    (r"апартаменты",                         "apartments"),
-    (r"роллап",                              "rollup"),
-    (r"Реклама на объекте",                  "On-site Advertising"),
-    (r"Общий тип сделки",                    "General Deal Type"),
-    (r"Табличка на офисе продаж",            "Sales Office Sign"),
-    (r"Посетители без рекламной кампании",   "visitors without campaign"),
-    (r"Брендирование площадки",              "Site Branding"),
-    (r"Наружная реклама",                    "Outdoor Advertising"),
-    (r"наружная реклама",                    "outdoor advertising"),
-    (r"СМС_Расчет_доходности",              "SMS_Yield_Calculation"),
-    (r"email-рассылка",                      "email-campaign"),
-    (r"Email - PR - Апартаменты",            "Email PR - Apartments"),
-    (r"email и офлайн",                      "email and offline"),
-    (r"Статья Москвич Маг",                  "Article MoscowMag"),
-    (r"Заявки без скрипта",                  "Untracked Applications"),
-    (r"Технический номер для ЛК",            "Technical Number for Account"),
-    (r"Номер для партнёров на сайте",        "Partner Number on Site"),
-    (r"Лендинг ",                            "Landing "),
-    (r"Электронная презентация",             "Digital Presentation"),
-    (r"Карточка проекта",                    "Project Card"),
-    (r"Карточка-проекта",                    "ProjectCard"),
-    (r"карточка",                            "card"),
-    (r"Карточка",                            "Card"),
-    (r"медийка",                             "media display"),
-    (r"пины",                                "pins"),
-    (r"интегрированная",                     "integrated"),
-    (r"все проекты",                         "all projects"),
-    (r"Ссылка на сайт",                      "Website Link"),
-    (r"Rentagram страница проекта",          "Rentagram Project Page"),
-    (r"ЛК\s",                                "PersonalAccount "),
-    (r"ЛК\xa0",                              "PersonalAccount "),
-    (r"SEO Yandex",                          "SEO_Yandex"),
-    (r"SEO google",                          "SEO_Google"),
-    (r"SEO yandex",                          "SEO_Yandex"),
-    # Deal category (Аренда standalone — compound forms handled in PROJECT_RULES)
-    (r"^Аренда$",                            "Rental"),
-    # Remaining Russian words not covered above
-    (r"Медийная Баннер",                     "Display Banner"),
-    (r"Медийная",                            "Display"),
-    (r"Справочник",                          "Directory"),
-    (r"Все карточки",                        "All Cards"),
-    (r"все карточки",                        "all cards"),
-    (r"Прямые заходы",                       "Direct Visits"),
-    (r"прямые заходы",                       "direct visits"),
-    (r"для аренды \(чат\)",                  "for rent (chat)"),
-    (r"для КН \(чат\)",                      "for CRE (chat)"),
-    (r"коммерция\b",                         "commercial"),
-    (r"Коммерция\b",                         "Commercial"),
-    (r"дополнительная",                      "additional"),
-    (r"дополнительной",                      "additional"),
-    (r"общая",                               "general"),
-    (r"общее",                               "general"),
-    (r"Общее",                               "General"),
-    (r"\bКН\b",                              "CRE"),
-    (r"ссылка",                              "link"),
-    (r"заборы \+ ветрозащита",               "fencing + windscreen"),
-    (r"\bсайт\b",                            "website"),
-    (r"Сайт\b",                              "Website"),
-    (r"клиентский\b",                        "client"),
-    (r"Я\.Н_",                              "YaRealty_"),
-    (r"Яндек\b",                             "Yandex"),
-    (r"Yandex\.Справочник",                  "Yandex.Directory"),
-    (r"BC Ardent",                           "BC Ardent"),   # already done, keep
-    (r"Табличка на",                         "Sign at"),
-    (r"officeе",                             "office"),      # fix partial substitution artifact
-]
-
-ALL_RULES = PROJECT_RULES + COMPANY_RULES + PLATFORM_RULES + TERM_RULES
+def normalise(value):
+    """The pipeline joins on trimmed lowercase text; map on the same key."""
+    return re.sub(r"\s+", " ", str(value).strip().lower())
 
 
-def apply_rules(text):
-    """Apply all replacement rules to a string."""
-    if text is None:
-        return None
-    s = str(text)
-    for pattern, replacement in ALL_RULES:
-        s = re.sub(pattern, replacement, s)
-    return s
+def build_campaign_map(values, rng):
+    """One synthetic name per distinct source value. Never collides, never
+    returns the input, and is stable for a given seed."""
+    mapping = {}
+    used = set(GENERIC_BUCKETS.values())
+
+    for key in sorted(values):                       # sorted: order-independent
+        if key in GENERIC_BUCKETS:
+            mapping[key] = GENERIC_BUCKETS[key]
+            continue
+
+        # Keep the token count of the original so the distribution of name
+        # lengths still looks like a real UTM taxonomy.
+        parts = max(1, min(len(re.split(r"[_\s]+", key)), len(VOCAB)))
+        for _ in range(10000):
+            name = "_".join(rng.choice(VOCAB[i]) for i in range(parts))
+            if name not in used and normalise(name) != key:
+                break
+        else:
+            raise RuntimeError(f"could not generate a unique name for {key!r}")
+        used.add(name)
+        mapping[key] = name
+
+    return mapping
 
 
-# ==============================================================================
-# ID GENERATORS
-# ==============================================================================
+def build_id_map(values, namespace, rng):
+    """One synthetic identifier per distinct source identifier.
 
-def gen_yandex_id(length=19):
-    """Generate a random Yandex-style numeric ID."""
-    return str(random.randint(10**(length-1), 10**length - 1))
+    The generated value must avoid *every* source identifier, not just the one
+    it replaces. Checking only `new != key` leaves collisions with other source
+    ids, which is disclosure by coincidence: 8069 leads drawn from a range of
+    100000 collided with the source 657 times before this was fixed. The
+    verify() step is what caught it.
+    """
+    kind = ID_SHAPES[namespace]
+    mapping, used = {}, set()
 
+    for key in sorted(values):
+        for _ in range(10000):
+            if kind[0] == "int":
+                new = str(rng.randint(kind[1], kind[2]))
+            else:
+                new = str(rng.randint(1, 9)) + "".join(
+                    str(rng.randint(0, 9)) for _ in range(kind[1] - 1)
+                )
+            if new not in used and new not in values:
+                break
+        else:
+            raise RuntimeError(f"could not generate a unique {namespace} id")
+        used.add(new)
+        mapping[key] = new
 
-def make_lead_id_map(old_ids):
-    """Create old_lead_id → new_lead_id mapping. New IDs start at 200001."""
-    unique_ids = sorted(set(i for i in old_ids if i is not None))
-    new_start = 200001
-    shuffled = list(range(new_start, new_start + len(unique_ids)))
-    random.shuffle(shuffled)
-    return {old: new for old, new in zip(unique_ids, shuffled)}
-
-
-def make_deal_id_map(old_ids):
-    """Create old_deal_id → new_deal_id mapping. New IDs start at 300001."""
-    unique_ids = sorted(set(i for i in old_ids if i is not None))
-    new_start = 300001
-    shuffled = list(range(new_start, new_start + len(unique_ids)))
-    random.shuffle(shuffled)
-    return {old: new for old, new in zip(unique_ids, shuffled)}
-
-
-def make_ym_id_map(old_ids):
-    """Create old_ym_client_id → new_ym_client_id mapping."""
-    unique_ids = [i for i in set(old_ids) if i is not None]
-    return {old: gen_yandex_id(19) for old in unique_ids}
+    return mapping
 
 
-def make_watch_id_map(old_ids):
-    """Create old_watchID → new_watchID mapping."""
-    unique_ids = [i for i in set(old_ids) if i is not None]
-    return {old: gen_yandex_id(18) for old in unique_ids}
+def read_column(path, header):
+    """Distinct normalised values of one column, plus its index."""
+    ws = openpyxl.load_workbook(path, read_only=True).active
+    rows = ws.iter_rows(values_only=True)
+    head = [str(h).strip() if h is not None else "" for h in next(rows)]
+    idx = head.index(header)
+    return idx, {normalise(r[idx]) for r in rows if r[idx] is not None}
 
 
-# ==============================================================================
-# FINANCIAL RANDOMIZER
-# ==============================================================================
+def shift_date(value):
+    """Shift a timestamp, keeping whatever type the source used."""
+    delta = datetime.timedelta(days=DATE_SHIFT_DAYS)
+    if isinstance(value, datetime.datetime):
+        return value + delta
+    if isinstance(value, datetime.date):
+        return value + delta
+    # Submit.dateTime arrives as text; keep it text, same format.
+    parsed = datetime.datetime.strptime(str(value).strip(), "%Y-%m-%d %H:%M:%S")
+    return (parsed + delta).strftime("%Y-%m-%d %H:%M:%S")
 
-def randomize_financial(value, scale_range=(0.78, 1.22), round_to=100):
-    """Scale a financial value by a random factor and round."""
+
+def jitter_money(value, round_to, rng):
+    """Move an amount by +/-10% so totals are plausible but not real.
+
+    Rounding can land back on the original value; that row would then carry a
+    real amount. Retry until it differs, and fall back to a nudge for values
+    too small for the jitter to move (a zero stays zero, which is fine - zero
+    discloses nothing).
+    """
     if value is None:
         return None
-    factor = random.uniform(*scale_range)
-    scaled = value * factor
-    if round_to:
-        scaled = round(scaled / round_to) * round_to
-    return int(scaled)
+    original = int(value)
+    if original == 0:
+        return 0
+
+    for _ in range(50):
+        scaled = float(original) * rng.uniform(0.9, 1.1)
+        if round_to > 1:
+            scaled = round(scaled / round_to) * round_to
+        result = int(scaled)
+        if result != original:
+            return result
+
+    return max(0, original + (round_to if rng.random() < 0.5 else -round_to))
 
 
-# ==============================================================================
-# PROCESS EACH FILE
-# ==============================================================================
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--source", required=True, help="directory with the original files")
+    ap.add_argument("--out", required=True, help="directory to write synthetic files to")
+    args = ap.parse_args()
 
-def process_budget():
-    print("Processing Budget.xlsx...")
-    wb = openpyxl.load_workbook(BASE + "Budget.xlsx")
-    ws = wb.active
+    rng = random.Random(SEED)
+    os.makedirs(args.out, exist_ok=True)
 
-    for row in ws.iter_rows(min_row=2):
-        # Name (col 1): apply all text rules
-        if row[0].value:
-            row[0].value = apply_rules(row[0].value)
-        # Date (col 2): keep as-is
-        # Budget (col 3): randomize
-        if row[2].value is not None:
-            row[2].value = randomize_financial(row[2].value, round_to=100)
+    for name in SCHEMA:
+        path = os.path.join(args.source, name)
+        if not os.path.exists(path):
+            sys.exit(f"missing source file: {path}")
 
-    wb.save(OUT + "Budget.xlsx")
-    print(f"  → {ws.max_row - 1} rows saved.")
+    # ---- Pass 1: collect every distinct value that needs a mapping ----------
+    # Campaign names share one namespace across three columns, because the
+    # model joins them against each other. Identifiers share a namespace per
+    # entity, for the same reason.
+    campaigns = set()
+    ids = {ns: set() for ns in ID_SHAPES}
 
+    for filename, columns in SCHEMA.items():
+        path = os.path.join(args.source, filename)
+        for header, (kind, arg) in columns.items():
+            if kind == "campaign":
+                campaigns |= read_column(path, header)[1]
+            elif kind == "id":
+                ids[arg] |= read_column(path, header)[1]
 
-def process_crm_leads(lead_id_map, ym_id_map):
-    print("Processing CRMLeads.xlsx...")
-    wb = openpyxl.load_workbook(BASE + "CRMLeads.xlsx")
-    ws = wb.active
+    print(f"distinct campaign names: {len(campaigns)}")
+    for ns, values in ids.items():
+        print(f"distinct {ns} ids: {len(values)}")
 
-    for row in ws.iter_rows(min_row=2):
-        # LeadId (col 1)
-        if row[0].value is not None:
-            row[0].value = lead_id_map.get(row[0].value, row[0].value)
-        # DateCreate (col 2): keep as-is
-        # ym_client_id (col 3)
-        if row[2].value is not None:
-            key = str(row[2].value).strip().lower()
-            row[2].value = ym_id_map.get(key, gen_yandex_id(19))
-        # UTMSource (col 4)
-        if row[3].value is not None:
-            row[3].value = apply_rules(row[3].value)
+    campaign_map = build_campaign_map(campaigns, rng)
+    id_maps = {ns: build_id_map(values, ns, rng) for ns, values in ids.items()}
 
-    wb.save(OUT + "CRMLeads.xlsx")
-    print(f"  → {ws.max_row - 1} rows saved.")
+    # ---- Pass 2: rewrite ---------------------------------------------------
+    for filename, columns in SCHEMA.items():
+        src = os.path.join(args.source, filename)
+        wb = openpyxl.load_workbook(src)
+        ws = wb.active
+        head = [str(c.value).strip() if c.value is not None else "" for c in ws[1]]
 
+        for row in ws.iter_rows(min_row=2):
+            for header, (kind, arg) in columns.items():
+                cell = row[head.index(header)]
+                if cell.value is None:
+                    continue
+                key = normalise(cell.value)
 
-def process_crm_deals(lead_id_map, deal_id_map):
-    print("Processing CRMDeals.xlsx...")
-    wb = openpyxl.load_workbook(BASE + "CRMDeals.xlsx")
-    ws = wb.active
+                if kind == "campaign":
+                    if key not in campaign_map:            # fails closed
+                        sys.exit(f"unmapped campaign value in {filename}: {key!r}")
+                    cell.value = campaign_map[key]
+                elif kind == "id":
+                    if key not in id_maps[arg]:
+                        sys.exit(f"unmapped {arg} id in {filename}: {key!r}")
+                    cell.value = id_maps[arg][key]
+                elif kind == "date":
+                    cell.value = shift_date(cell.value)
+                elif kind == "money":
+                    cell.value = jitter_money(cell.value, arg, rng)
+                elif kind == "term":
+                    if key not in TERMS:
+                        sys.exit(f"unmapped category in {filename}: {key!r}")
+                    cell.value = TERMS[key]
 
-    for row in ws.iter_rows(min_row=2):
-        # CategoryNAme (col 1): translate
-        if row[0].value is not None:
-            row[0].value = apply_rules(row[0].value)
-        # LeadId (col 2): remap
-        if row[1].value is not None:
-            row[1].value = lead_id_map.get(row[1].value, row[1].value)
-        # DateCreate (col 3): keep as-is
-        # DealId (col 4): remap
-        if row[3].value is not None:
-            row[3].value = deal_id_map.get(row[3].value, row[3].value)
-        # FinishPrice (col 5): randomize
-        if row[4].value is not None:
-            row[4].value = randomize_financial(row[4].value, round_to=1000)
+        wb.save(os.path.join(args.out, filename))
+        print(f"wrote {filename}: {ws.max_row - 1} rows")
 
-    wb.save(OUT + "CRMDeals.xlsx")
-    print(f"  → {ws.max_row - 1} rows saved.")
-
-
-def process_submit(ym_id_map, watch_id_map):
-    print("Processing Submit.xlsx...")
-    wb = openpyxl.load_workbook(BASE + "Submit.xlsx")
-    ws = wb.active
-
-    for row in ws.iter_rows(min_row=2):
-        # UTMCampaign (col 1)
-        if row[0].value is not None:
-            row[0].value = apply_rules(row[0].value)
-        # watchID (col 2): remap
-        if row[1].value is not None:
-            key = str(row[1].value).strip()
-            row[1].value = watch_id_map.get(key, gen_yandex_id(18))
-        # dateTime (col 3): keep as-is
-        # clientID (col 4): remap using same ym_id_map to preserve attribution
-        if row[3].value is not None:
-            key = str(row[3].value).strip().lower()
-            row[3].value = ym_id_map.get(key, gen_yandex_id(19))
-
-    wb.save(OUT + "Submit.xlsx")
-    print(f"  → {ws.max_row - 1} rows saved.")
+    verify(args.source, args.out)
 
 
-# ==============================================================================
-# BUILD SHARED ID MAPS
-# ==============================================================================
+def unchanged_rows(source, out, filename, header):
+    """How many rows kept their exact original amount. Zeros are exempt:
+    a jittered zero is still zero, and zero discloses nothing."""
+    def column(path):
+        ws = openpyxl.load_workbook(path, read_only=True).active
+        rows = ws.iter_rows(values_only=True)
+        idx = [str(h).strip() if h is not None else "" for h in next(rows)].index(header)
+        return [r[idx] for r in rows]
 
-def build_id_maps():
-    """Read all original files to build consistent cross-table ID mappings."""
-    # Lead IDs from CRMLeads
-    wb = openpyxl.load_workbook(BASE + "CRMLeads.xlsx")
-    ws = wb.active
-    lead_ids_leads = [ws.cell(r, 1).value for r in range(2, ws.max_row + 1)]
-    ym_ids_raw = [ws.cell(r, 3).value for r in range(2, ws.max_row + 1)]
-    # Normalise ym_client_id keys to lowercase strings
-    ym_ids = [str(v).strip().lower() for v in ym_ids_raw if v is not None]
-
-    # Lead IDs from CRMDeals (FK)
-    wb2 = openpyxl.load_workbook(BASE + "CRMDeals.xlsx")
-    ws2 = wb2.active
-    lead_ids_deals = [ws2.cell(r, 2).value for r in range(2, ws2.max_row + 1)]
-    deal_ids = [ws2.cell(r, 4).value for r in range(2, ws2.max_row + 1)]
-
-    # clientIDs from Submit (must share ym_id_map)
-    wb3 = openpyxl.load_workbook(BASE + "Submit.xlsx")
-    ws3 = wb3.active
-    watch_ids = [str(ws3.cell(r, 2).value).strip() for r in range(2, ws3.max_row + 1) if ws3.cell(r, 2).value]
-    client_ids = [str(ws3.cell(r, 4).value).strip().lower() for r in range(2, ws3.max_row + 1) if ws3.cell(r, 4).value]
-
-    all_ym_ids = list(set(ym_ids + client_ids))
-    all_lead_ids = list(set(lead_ids_leads + lead_ids_deals))
-
-    lead_id_map = make_lead_id_map(all_lead_ids)
-    deal_id_map = make_deal_id_map(deal_ids)
-    ym_id_map = make_ym_id_map(all_ym_ids)
-    watch_id_map = make_watch_id_map(watch_ids)
-
-    return lead_id_map, deal_id_map, ym_id_map, watch_id_map
+    before, after = column(os.path.join(source, filename)), column(os.path.join(out, filename))
+    return sum(
+        1
+        for b, a in zip(before, after)
+        if b is not None and a is not None and float(b) != 0 and float(b) == float(a)
+    )
 
 
-# ==============================================================================
-# MAIN
-# ==============================================================================
+def verify(source, out):
+    """Fail loudly if any treated column still shares a value with the source.
+
+    This is the check the previous version lacked. It is what turns 'the rules
+    look right' into 'the property holds'.
+    """
+    print("\nverifying...")
+    failures = []
+
+    for filename, columns in SCHEMA.items():
+        for header, (kind, _) in columns.items():
+            if kind in ("term", "keep"):
+                continue
+
+            if kind == "money":
+                # Amounts are checked row by row, not as sets. Two integers
+                # coinciding after a +/-10% jitter is chance, not disclosure -
+                # nobody can tell which ones. What would be disclosure is a row
+                # keeping its own original amount, so that is what is checked.
+                kept = unchanged_rows(source, out, filename, header)
+                if kept:
+                    failures.append(
+                        f"  {filename}.{header}: {kept} row(s) kept their original amount"
+                    )
+                else:
+                    print(f"  {filename}.{header}: every non-zero amount changed")
+                continue
+
+            _, before = read_column(os.path.join(source, filename), header)
+            _, after = read_column(os.path.join(out, filename), header)
+            shared = before & after
+
+            if kind == "campaign":
+                # The generic buckets are meant to survive in translated form;
+                # any *other* shared value is a leak.
+                shared -= {normalise(v) for v in GENERIC_BUCKETS.values()}
+            if shared:
+                failures.append(
+                    f"  {filename}.{header}: {len(shared)} value(s) still match "
+                    f"the source, e.g. {sorted(shared)[:3]}"
+                )
+            else:
+                print(f"  {filename}.{header}: 0 shared values")
+
+    if failures:
+        print("\nFAILED:")
+        print("\n".join(failures))
+        sys.exit(1)
+    print("\nOK - no treated column shares a value with the source.")
+
 
 if __name__ == "__main__":
-    print("Building ID maps...")
-    lead_id_map, deal_id_map, ym_id_map, watch_id_map = build_id_maps()
-    print(f"  Lead IDs mapped: {len(lead_id_map)}")
-    print(f"  Deal IDs mapped: {len(deal_id_map)}")
-    print(f"  YM Client IDs mapped: {len(ym_id_map)}")
-    print(f"  Watch IDs mapped: {len(watch_id_map)}")
-
-    process_budget()
-    process_crm_leads(lead_id_map, ym_id_map)
-    process_crm_deals(lead_id_map, deal_id_map)
-    process_submit(ym_id_map, watch_id_map)
-
-    print("\nDone. Output saved to:", OUT)
+    main()

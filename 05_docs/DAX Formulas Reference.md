@@ -10,7 +10,7 @@ All measures are stored in the `_Measures` table. Division-by-zero handling: `DI
 ```dax
 dim_Date =
 ADDCOLUMNS(
-    CALENDAR(DATE(2026,1,1), DATE(2026,2,16)),
+    CALENDAR(DATE(2025,1,2), DATE(2025,2,17)),
     "Year",         YEAR([Date]),
     "Quarter",      "Q" & QUARTER([Date]),
     "Month Number", MONTH([Date]),

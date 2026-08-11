@@ -80,4 +80,4 @@ Tooltips are triggered on hover over KPI cards. They serve two purposes: documen
 
 ## Theme File
 
-All colour, typography, and visual formatting settings are stored in `STONE_Theme.json` (included in the original project). To apply the theme in a fresh report: **View → Themes → Browse for themes**.
+All colour, typography, and visual formatting settings are stored in `Ardent_Theme.json`. To apply the theme in a fresh report: **View → Themes → Browse for themes**.

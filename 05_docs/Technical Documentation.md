@@ -150,7 +150,7 @@ Calculated DAX table covering the full data range:
 ```dax
 dim_Date =
 ADDCOLUMNS(
-    CALENDAR(DATE(2026,1,1), DATE(2026,2,16)),
+    CALENDAR(DATE(2025,1,2), DATE(2025,2,17)),
     "Year",         YEAR([Date]),
     "Quarter",      "Q" & QUARTER([Date]),
     "Month Number", MONTH([Date]),
@@ -200,5 +200,5 @@ Exposed as a slicer on all pages. Drives `Attributed Leads (Dynamic)` and `Attri
 | 86.3% of leads are unattributed | Campaign-level efficiency metrics represent a minority of actual lead volume |
 | ym_client_id present in only 26.9% of leads | Site-based attribution pool is structurally limited |
 | FinishPrice populated for ~17% of deals | ROMI and Revenue metrics are directional, not definitive |
-| Static date range (2026-01-01 to 2026-02-16) in dim_Date | Extend CALENDAR() bounds when connecting to live data |
+| Static date range (2025-01-02 to 2025-02-17) in dim_Date | Extend CALENDAR() bounds when connecting to live data |
 | _site_attribution loads 30-day window in PQ | Narrowing the What-If window does not reduce PQ query size, only DAX filtering |
