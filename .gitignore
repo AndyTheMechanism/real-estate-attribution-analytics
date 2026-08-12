@@ -34,6 +34,6 @@ dist/
 build/
 
 # Local editor and tool settings
-.claude/
-CLAUDE.md.local
-.claude/settings.local.json
+.vscode/
+.idea/
+*.swp
