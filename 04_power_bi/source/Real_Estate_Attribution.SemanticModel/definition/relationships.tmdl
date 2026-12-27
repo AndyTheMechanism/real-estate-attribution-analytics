@@ -1,0 +1,28 @@
+relationship c60eaebc-3c91-5dd9-aec1-8f8824e621a3
+	fromColumn: Budget.campaign_name
+	toColumn: Campaigns.Campaign
+
+relationship cbb54e69-4433-57cb-86a6-417640ace8af
+	fromColumn: Forms.campaign_name
+	toColumn: Campaigns.Campaign
+
+relationship 07957297-76e0-521c-accc-4db0e473edff
+	fromColumn: Leads.campaign_name
+	toColumn: Campaigns.Campaign
+
+relationship 772fd39f-4238-5543-8d03-2264031d41d3
+	fromColumn: Budget.date
+	toColumn: Calendar.Date
+
+relationship 591ad3b5-2a0c-5323-8bd4-fce863dc46d8
+	fromColumn: Forms.date
+	toColumn: Calendar.Date
+
+relationship fad5b494-b22b-5ff9-9fc0-fb5c3d07819c
+	fromColumn: Leads.date
+	toColumn: Calendar.Date
+
+relationship 5bad3a96-4936-53dc-b19d-dcdfb2269ce7
+	fromColumn: Deals.lead_id
+	toColumn: Leads.lead_id
+

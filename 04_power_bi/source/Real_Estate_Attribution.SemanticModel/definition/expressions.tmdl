@@ -1,0 +1,103 @@
+/// Folder with the four CSV files, without a slash at the end. The only thing to change after cloning the
+/// repository.
+expression DataFolder = "C:\real-estate-attribution-analytics\01_data" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]
+	lineageTag: f137a173-dd27-5391-a304-8c068acff418
+
+	annotation PBI_ResultType = Text
+
+/// First day of the report. The website export starts a month earlier, those forms are used for matching only.
+expression ReportStart = #date(2025, 3, 1) meta [IsParameterQuery=true, Type="Date", IsParameterQueryRequired=true]
+	lineageTag: dce5523d-d522-573d-9ed0-1ad09a9ae8d3
+
+	annotation PBI_ResultType = Date
+
+/// Trim, clean, lower case. Tags typed by hand match a campaign only after that. An empty tag becomes null.
+expression CleanTag =
+		(tag as nullable text) as nullable text =>
+		    let
+		        Clean = if tag = null then null else Text.Lower(Text.Trim(Text.Clean(tag)))
+		    in
+		        if Clean = "" then null else Clean
+	lineageTag: d4150193-0cf2-5b85-a66e-c41dd2ee6681
+
+	annotation PBI_ResultType = Function
+
+/// All files of the folder as one data source. Reading every file by its own path would make Power BI ask about
+/// privacy levels. Not loaded.
+expression _files =
+		let
+		    Source = Folder.Contents(DataFolder)
+		in
+		    Source
+	lineageTag: 91047933-8119-5dc3-bb90-db8011aafd5b
+
+	annotation PBI_ResultType = Table
+
+/// Reads one file of the folder as a table with headers. Every value stays text until its query gives it a type.
+expression ReadCsv =
+		(name as text) as table =>
+		    let
+		        Source = Csv.Document(_files{[Name = name]}[Content], [Delimiter = ",", Encoding = 65001, QuoteStyle = QuoteStyle.Csv]),
+		        #"Promoted Headers" = Table.PromoteHeaders(Source, [PromoteAllScalars = true])
+		    in
+		        #"Promoted Headers"
+	lineageTag: 336940d1-52b1-5b81-8217-6a84ec9e1266
+
+	annotation PBI_ResultType = Function
+
+/// Every form sent on the website, the month before the report included. Not loaded, only used by other queries.
+expression _forms =
+		let
+		    Source = ReadCsv("submits.csv"),
+		    // A client id has 19 digits. As a number it would lose the last ones, so it stays text.
+		    #"Changed Type" = Table.TransformColumnTypes(Source, {{"submit_id", Int64.Type}, {"submitted_at", type datetime}, {"client_id", type text}, {"utm_campaign", type text}}, "en-US"),
+		    #"Cleaned Tags" = Table.TransformColumns(#"Changed Type", {{"utm_campaign", CleanTag, type nullable text}})
+		in
+		    #"Cleaned Tags"
+	lineageTag: b56f70bd-af00-59c0-b493-120cde5bafac
+
+	annotation PBI_ResultType = Table
+
+/// Leads as the CRM exports them, before attribution. Not loaded.
+expression _crm_leads =
+		let
+		    Source = ReadCsv("crm_leads.csv"),
+		    #"Changed Type" = Table.TransformColumnTypes(Source, {{"lead_id", Int64.Type}, {"created_at", type datetime}, {"client_id", type text}, {"utm_campaign", type text}}, "en-US"),
+		    #"Cleaned Tags" = Table.TransformColumns(#"Changed Type", {{"client_id", CleanTag, type nullable text}, {"utm_campaign", CleanTag, type nullable text}})
+		in
+		    #"Cleaned Tags"
+	lineageTag: 847601e2-936f-570e-a21a-0c889f5835c1
+
+	annotation PBI_ResultType = Table
+
+/// All campaigns a lead can be attributed to. Not loaded.
+expression _known_campaigns =
+		let
+		    // A tag counts as a campaign only when money was spent on it or a form came from it.
+		    FromBudget = Table.SelectColumns(Budget, {"campaign_name"}),
+		    FromForms = Table.RenameColumns(Table.SelectColumns(_forms, {"utm_campaign"}), {{"utm_campaign", "campaign_name"}}),
+		    #"Removed Duplicates" = Table.Distinct(Table.Combine({FromBudget, FromForms}))
+		in
+		    #"Removed Duplicates"
+	lineageTag: f75c7b39-efcc-5a20-b905-1dca4ede6bcc
+
+	annotation PBI_ResultType = Table
+
+/// For every lead with a client id, the last form of the same client within 30 days before the lead. Not loaded.
+expression _last_form =
+		let
+		    #"With Client Id" = Table.SelectRows(_crm_leads, each [client_id] <> null),
+		    #"Joined Forms" = Table.NestedJoin(#"With Client Id", {"client_id"}, _forms, {"client_id"}, "form", JoinKind.Inner),
+		    #"Expanded Form" = Table.ExpandTableColumn(#"Joined Forms", "form", {"submitted_at", "utm_campaign"}, {"form_sent_at", "form_campaign"}),
+		    #"Added Days" = Table.AddColumn(#"Expanded Form", "days_after_form", each Duration.TotalDays([created_at] - [form_sent_at]), type number),
+		    // A form sent after the lead cannot have caused it.
+		    #"In Window" = Table.SelectRows(#"Added Days", each [days_after_form] >= 0 and [days_after_form] <= 30),
+		    // Table.Distinct keeps the first row it meets, and without Table.Buffer the sort before it is not guaranteed.
+		    #"Latest First" = Table.Buffer(Table.Sort(#"In Window", {{"lead_id", Order.Ascending}, {"days_after_form", Order.Ascending}})),
+		    #"One Per Lead" = Table.Distinct(#"Latest First", {"lead_id"})
+		in
+		    Table.SelectColumns(#"One Per Lead", {"lead_id", "form_campaign", "days_after_form"})
+	lineageTag: 387e511b-20c8-59f6-9aba-5630e862a90e
+
+	annotation PBI_ResultType = Table
+

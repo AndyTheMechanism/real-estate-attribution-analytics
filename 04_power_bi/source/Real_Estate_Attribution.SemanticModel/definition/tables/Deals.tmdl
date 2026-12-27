@@ -1,0 +1,46 @@
+/// Deals, counted by the day their lead was created. Some belong to leads from before the report and cannot be
+/// attributed. Price is empty until the contract is signed.
+table Deals
+	lineageTag: ba705580-506f-5c66-95ab-3ef401ba8a9a
+
+	column deal_id
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 9a1968b1-9d1d-53cb-9f36-d5d30430f660
+		summarizeBy: none
+		sourceColumn: deal_id
+
+		annotation SummarizationSetBy = User
+
+	column lead_id
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: f7de4172-a6a7-5b97-a634-e429f1b5c92a
+		summarizeBy: none
+		sourceColumn: lead_id
+
+		annotation SummarizationSetBy = User
+
+	column price_rub
+		dataType: decimal
+		isHidden
+		formatString: #,##0
+		lineageTag: 88319ef3-4d47-5614-8f5f-15c5ec7d776b
+		summarizeBy: none
+		sourceColumn: price_rub
+
+		annotation SummarizationSetBy = User
+
+	partition Deals = m
+		mode: import
+		source =
+				let
+				    Source = ReadCsv("crm_deals.csv"),
+				    #"Changed Type" = Table.TransformColumnTypes(Source, {{"deal_id", Int64.Type}, {"lead_id", Int64.Type}, {"price_rub", Currency.Type}}, "en-US")
+				in
+				    Table.SelectColumns(#"Changed Type", {"deal_id", "lead_id", "price_rub"})
+
+	annotation PBI_ResultType = Table
+

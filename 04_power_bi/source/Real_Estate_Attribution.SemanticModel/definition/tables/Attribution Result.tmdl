@@ -1,0 +1,29 @@
+/// The three possible outcomes of attribution, for the bar chart. Not related to anything.
+table 'Attribution Result'
+	lineageTag: 440fe1e1-e2ed-5201-b019-604dd3dd8bac
+
+	column Result
+		dataType: string
+		lineageTag: 5db8f6ea-d50a-5bbf-9823-22bf08e27c47
+		summarizeBy: none
+		isNameInferred
+		sourceColumn: [Result]
+		sortByColumn: 'Result Order'
+
+		annotation SummarizationSetBy = User
+
+	column 'Result Order'
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 7e584a12-ee49-504c-8e84-78c53f0291d7
+		summarizeBy: none
+		isNameInferred
+		sourceColumn: [Result Order]
+
+		annotation SummarizationSetBy = User
+
+	partition 'Attribution Result' = calculated
+		mode: import
+		source = DATATABLE ( "Result", STRING, "Result Order", INTEGER, { { "By the CRM tag", 1 }, { "By the website form", 2 }, { "Not found", 3 } } )
+

@@ -1,0 +1,49 @@
+/// Advertising spend, one row per campaign and day.
+table Budget
+	lineageTag: 972a62b6-4851-547a-a152-28c68919b32c
+
+	column campaign_name
+		dataType: string
+		isHidden
+		lineageTag: 7245f4c2-80e7-54b8-8fa5-239e34883a10
+		summarizeBy: none
+		sourceColumn: campaign_name
+
+		annotation SummarizationSetBy = User
+
+	column date
+		dataType: dateTime
+		isHidden
+		formatString: yyyy-mm-dd
+		lineageTag: 3a275292-508c-56ef-8ab9-f856fe57f857
+		summarizeBy: none
+		sourceColumn: date
+
+		annotation SummarizationSetBy = User
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column cost_rub
+		dataType: decimal
+		isHidden
+		formatString: #,##0.00
+		lineageTag: fe689385-4db6-55e4-b7bb-059ac350afeb
+		summarizeBy: none
+		sourceColumn: cost_rub
+
+		annotation SummarizationSetBy = User
+
+	partition Budget = m
+		mode: import
+		source =
+				let
+				    Source = ReadCsv("budget.csv"),
+				    #"Changed Type" = Table.TransformColumnTypes(Source, {{"campaign_name", type text}, {"date", type date}, {"cost_rub", Currency.Type}}, "en-US"),
+				    #"Cleaned Names" = Table.TransformColumns(#"Changed Type", {{"campaign_name", CleanTag, type nullable text}}),
+				    // The spend of a few days arrived in two parts. Both are real money, so they are added up.
+				    #"Grouped Rows" = Table.Group(#"Cleaned Names", {"campaign_name", "date"}, {{"cost_rub", each List.Sum([cost_rub]), Currency.Type}})
+				in
+				    #"Grouped Rows"
+
+	annotation PBI_ResultType = Table
+

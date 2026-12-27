@@ -1,0 +1,70 @@
+/// CRM leads with the campaign that was found for them and the way it was found.
+table Leads
+	lineageTag: b964ae98-80f6-5f68-8ed9-bb3393393bcc
+
+	column lead_id
+		dataType: int64
+		isHidden
+		isKey
+		formatString: 0
+		lineageTag: 753f491d-499f-58b8-88af-d80d9e3c3ee0
+		summarizeBy: none
+		sourceColumn: lead_id
+
+		annotation SummarizationSetBy = User
+
+	column date
+		dataType: dateTime
+		isHidden
+		formatString: yyyy-mm-dd
+		lineageTag: 52fcad62-da85-5d0b-b843-a6796b738039
+		summarizeBy: none
+		sourceColumn: date
+
+		annotation SummarizationSetBy = User
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column campaign_name
+		dataType: string
+		isHidden
+		lineageTag: 525e564a-ddf1-5405-8e6c-ad14edc02077
+		summarizeBy: none
+		sourceColumn: campaign
+
+		annotation SummarizationSetBy = User
+
+	column 'Found By'
+		dataType: string
+		lineageTag: 6b23d57c-d49d-5717-abeb-bea4529de47e
+		summarizeBy: none
+		sourceColumn: found_by
+
+		annotation SummarizationSetBy = User
+
+	column 'Days After Form'
+		dataType: double
+		formatString: 0.0
+		lineageTag: 6a767b86-cc1d-5bc0-ad30-96a099c33071
+		summarizeBy: none
+		sourceColumn: days_after_form
+
+		annotation SummarizationSetBy = User
+
+	partition Leads = m
+		mode: import
+		source =
+				let
+				    #"Joined Tag" = Table.NestedJoin(_crm_leads, {"utm_campaign"}, _known_campaigns, {"campaign_name"}, "known", JoinKind.LeftOuter),
+				    #"Expanded Tag" = Table.ExpandTableColumn(#"Joined Tag", "known", {"campaign_name"}, {"by_tag"}),
+				    #"Joined Form" = Table.NestedJoin(#"Expanded Tag", {"lead_id"}, _last_form, {"lead_id"}, "last_form", JoinKind.LeftOuter),
+				    #"Expanded Form" = Table.ExpandTableColumn(#"Joined Form", "last_form", {"form_campaign", "days_after_form"}, {"by_form", "days_after_form"}),
+				    // The form decides when a lead has both: some tags remember the first visit and not the last one.
+				    #"Added Campaign" = Table.AddColumn(#"Expanded Form", "campaign", each [by_form] ?? [by_tag], type nullable text),
+				    #"Added Found By" = Table.AddColumn(#"Added Campaign", "found_by", each if [by_tag] <> null then "CRM tag" else if [by_form] <> null then "Website form" else "Not found", type text),
+				    #"Added Date" = Table.AddColumn(#"Added Found By", "date", each DateTime.Date([created_at]), type date)
+				in
+				    Table.SelectColumns(#"Added Date", {"lead_id", "date", "campaign", "found_by", "days_after_form"})
+
+	annotation PBI_ResultType = Table
+

@@ -1,0 +1,50 @@
+/// One row per campaign, described by the three parts of its name.
+table Campaigns
+	lineageTag: e1f760f8-846b-5d78-8d94-661bf43cc82a
+
+	column Campaign
+		dataType: string
+		isKey
+		lineageTag: eada9f9b-014c-5cf0-a8c0-d548d2678548
+		summarizeBy: none
+		sourceColumn: campaign_name
+
+		annotation SummarizationSetBy = User
+
+	column Project
+		dataType: string
+		lineageTag: 590b4a53-7d02-511a-98b2-27c2a8a965a4
+		summarizeBy: none
+		sourceColumn: Project
+
+		annotation SummarizationSetBy = User
+
+	column Channel
+		dataType: string
+		lineageTag: c485cda6-9031-5586-9a56-b02e20cd4c87
+		summarizeBy: none
+		sourceColumn: Channel
+
+		annotation SummarizationSetBy = User
+
+	column Strategy
+		dataType: string
+		lineageTag: af8d2c9f-a6bc-50be-a5df-4b81965690df
+		summarizeBy: none
+		sourceColumn: Strategy
+
+		annotation SummarizationSetBy = User
+
+	partition Campaigns = m
+		mode: import
+		source =
+				let
+				    // project-channel-strategy, one convention for every campaign
+				    #"Duplicated Name" = Table.DuplicateColumn(_known_campaigns, "campaign_name", "parts"),
+				    #"Split Name" = Table.SplitColumn(#"Duplicated Name", "parts", Splitter.SplitTextByDelimiter("-"), {"Project", "Channel", "Strategy"}),
+				    #"Capitalized Words" = Table.TransformColumns(#"Split Name", {{"Project", Text.Proper, type text}, {"Channel", Text.Proper, type text}, {"Strategy", Text.Proper, type text}})
+				in
+				    #"Capitalized Words"
+
+	annotation PBI_ResultType = Table
+

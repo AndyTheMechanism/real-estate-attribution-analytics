@@ -1,0 +1,46 @@
+/// Forms sent on the website within the period of the report.
+table Forms
+	lineageTag: bf695ba4-5dfc-5bdd-a790-cb693fd32287
+
+	column submit_id
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: cb743d58-38e4-5cde-80b8-161c9fd264f9
+		summarizeBy: none
+		sourceColumn: submit_id
+
+		annotation SummarizationSetBy = User
+
+	column campaign_name
+		dataType: string
+		isHidden
+		lineageTag: b42a3ef4-e71c-59b2-8f35-51e7dae0ac81
+		summarizeBy: none
+		sourceColumn: utm_campaign
+
+		annotation SummarizationSetBy = User
+
+	column date
+		dataType: dateTime
+		isHidden
+		formatString: yyyy-mm-dd
+		lineageTag: 6cccb350-de54-55f1-892b-73103e32c496
+		summarizeBy: none
+		sourceColumn: date
+
+		annotation SummarizationSetBy = User
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	partition Forms = m
+		mode: import
+		source =
+				let
+				    #"In Report" = Table.SelectRows(_forms, each DateTime.Date([submitted_at]) >= ReportStart),
+				    #"Added Date" = Table.AddColumn(#"In Report", "date", each DateTime.Date([submitted_at]), type date)
+				in
+				    Table.SelectColumns(#"Added Date", {"submit_id", "utm_campaign", "date"})
+
+	annotation PBI_ResultType = Table
+

@@ -1,0 +1,29 @@
+/// The three stages of the funnel chart. Not related to anything.
+table Funnel
+	lineageTag: 8fb36aea-d446-5fc1-ad6f-674366ce584c
+
+	column Stage
+		dataType: string
+		lineageTag: cd20fad1-25e4-525d-84e6-46dd9b4e9b94
+		summarizeBy: none
+		isNameInferred
+		sourceColumn: [Stage]
+		sortByColumn: 'Stage Order'
+
+		annotation SummarizationSetBy = User
+
+	column 'Stage Order'
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: fb06fb03-54b6-5f16-999c-c52460d997f8
+		summarizeBy: none
+		isNameInferred
+		sourceColumn: [Stage Order]
+
+		annotation SummarizationSetBy = User
+
+	partition Funnel = calculated
+		mode: import
+		source = DATATABLE ( "Stage", STRING, "Stage Order", INTEGER, { { "Forms", 1 }, { "Leads", 2 }, { "Deals", 3 } } )
+

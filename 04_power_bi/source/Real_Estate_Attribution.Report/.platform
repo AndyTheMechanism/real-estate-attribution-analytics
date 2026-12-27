@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "Report",
+    "displayName": "Real_Estate_Attribution"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "bb3b3518-82e2-4809-9f1e-a15e63fe2e2d"
+  }
+}

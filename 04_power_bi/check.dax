@@ -1,0 +1,25 @@
+// The answers of the report for every channel, project and month, with the window at 1, 7 and 30 days.
+//
+// Run it in the DAX query view of Power BI Desktop. The answer is saved beside this file as
+// report_answers.csv, and section 7 of the notebook compares it with its own numbers.
+
+EVALUATE
+SUMMARIZECOLUMNS (
+    'Attribution Window'[Attribution Window],
+    Campaigns[Channel],
+    Campaigns[Project],
+    Calendar[Month Start],
+    TREATAS ( { 1, 7, 30 }, 'Attribution Window'[Attribution Window] ),
+    "Cost", [Cost],
+    "Forms", [Form Count],
+    "Leads", [Attributed Leads],
+    "Deals", [Attributed Deals],
+    "Cost per Form", [Cost per Form],
+    "Cost per Lead", [Cost per Lead],
+    "Cost per Deal", [Cost per Deal]
+)
+ORDER BY
+    'Attribution Window'[Attribution Window],
+    Campaigns[Channel],
+    Campaigns[Project],
+    Calendar[Month Start]

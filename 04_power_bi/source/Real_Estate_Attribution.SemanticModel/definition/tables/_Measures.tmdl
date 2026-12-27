@@ -1,0 +1,203 @@
+table _Measures
+	lineageTag: 62a7da11-61e4-5a2b-829a-846b6d2946b4
+
+	measure Cost = SUM ( Budget[cost_rub] )
+		formatString: #,##0\ "₽"
+		displayFolder: Totals
+		lineageTag: d08d5127-a559-5b6b-8a70-441a54ca8a95
+
+	measure 'Form Count' = COUNTROWS ( Forms )
+		formatString: #,##0
+		displayFolder: Totals
+		lineageTag: 3d912d45-c2ac-5aae-966c-a29ac4f25651
+
+	measure 'Lead Count' = COUNTROWS ( Leads )
+		formatString: #,##0
+		displayFolder: Totals
+		lineageTag: c09b4c6e-80db-5526-8d86-f58030fda8fc
+
+	measure 'Deal Count' = COUNTROWS ( Deals )
+		formatString: #,##0
+		displayFolder: Totals
+		lineageTag: 41c4bccc-ffc3-56dc-9bbc-8a10c56a564b
+
+	/// The CRM has a tag of a known campaign. The window does not matter here: the tag alone proves that a campaign
+	/// brought the lead.
+	measure 'Leads by Tag' = CALCULATE ( [Lead Count], Leads[Found By] = "CRM tag" )
+		formatString: #,##0
+		displayFolder: Attribution
+		lineageTag: b74a7e1d-6ae5-55c7-8b56-fb60a2a5b38d
+
+	/// There is no such tag, and the campaign came from the last form of the same client, if the form is not older
+	/// than the window.
+	measure 'Leads by Form' =
+			VAR Window = [Attribution Window Value]
+			RETURN
+			    CALCULATE ( [Lead Count], Leads[Found By] = "Website form", Leads[Days After Form] <= Window )
+		formatString: #,##0
+		displayFolder: Attribution
+		lineageTag: 0388a48f-4d15-5c8f-a00b-cc5bb7e7d455
+
+	measure 'Attributed Leads' = [Leads by Tag] + [Leads by Form]
+		formatString: #,##0
+		displayFolder: Attribution
+		lineageTag: 26272fc4-e781-5cae-bb6d-039218af214f
+
+	/// Ignores the filters by campaign. A lead without a campaign may belong to any of them, so no such filter can be
+	/// applied to it.
+	measure 'Leads in CRM' = CALCULATE ( [Lead Count], REMOVEFILTERS ( Campaigns ) )
+		formatString: #,##0
+		displayFolder: Totals
+		lineageTag: 2094d929-5035-54da-941e-de14e6fdca63
+
+	/// Ignores the filters by campaign for the same reason.
+	measure 'Deals in CRM' = CALCULATE ( [Deal Count], REMOVEFILTERS ( Campaigns ) )
+		formatString: #,##0
+		displayFolder: Totals
+		lineageTag: de62b678-1e0d-5acc-a12c-ec610472d927
+
+	/// With a filter by campaign it still counts all of them. Otherwise it would drop to zero and say that everything
+	/// has been found.
+	measure 'Unattributed Leads' = [Leads in CRM] - CALCULATE ( [Attributed Leads], REMOVEFILTERS ( Campaigns ) )
+		formatString: #,##0
+		displayFolder: Attribution
+		lineageTag: 952ebc55-db75-5b09-a75a-6ac29a3ef0b0
+
+	measure 'Unattributed Leads %' = DIVIDE ( [Unattributed Leads], [Leads in CRM] )
+		formatString: 0.0%
+		displayFolder: Attribution
+		lineageTag: 86b13722-43f0-5efa-a9fb-75fcac71d6dc
+
+	/// A deal belongs to the campaign of its lead.
+	measure 'Attributed Deals' =
+			VAR Window = [Attribution Window Value]
+			VAR AttributedLeads =
+			    FILTER (
+			        Leads,
+			        Leads[Found By] = "CRM tag"
+			            || ( Leads[Found By] = "Website form" && Leads[Days After Form] <= Window )
+			    )
+			RETURN
+			    CALCULATE ( [Deal Count], AttributedLeads )
+		formatString: #,##0
+		displayFolder: Attribution
+		lineageTag: 5fd9e055-7fee-546f-9151-d5d5223e0b8c
+
+	/// Known prices of attributed deals only. More than half of the deals have no price yet, so the real sum is
+	/// higher.
+	measure 'Contract Value' =
+			VAR Window = [Attribution Window Value]
+			VAR AttributedLeads =
+			    FILTER (
+			        Leads,
+			        Leads[Found By] = "CRM tag"
+			            || ( Leads[Found By] = "Website form" && Leads[Days After Form] <= Window )
+			    )
+			RETURN
+			    CALCULATE ( SUM ( Deals[price_rub] ), AttributedLeads )
+		formatString: #,##0,,.0"M ₽"
+		displayFolder: Attribution
+		lineageTag: 0eab049b-ef84-515a-ae7f-0aa89c6daf6e
+
+	measure 'Form to Lead %' = DIVIDE ( [Attributed Leads], [Form Count] )
+		formatString: 0.0%
+		displayFolder: Ratios
+		lineageTag: 59bb126e-64bf-5ef4-96a4-c4d9a023a6ac
+
+	measure 'Lead to Deal %' = DIVIDE ( [Attributed Deals], [Attributed Leads] )
+		formatString: 0.0%
+		displayFolder: Ratios
+		lineageTag: 35cb0322-d26c-58b8-a99b-72a39a913208
+
+	/// Newsletters have no advertising spend, so their forms are left out of the divisor. KEEPFILTERS adds this
+	/// condition to the filter of the reader, without it the condition would replace the chosen channel. The same
+	/// goes for leads and deals below.
+	measure 'Cost per Form' = DIVIDE ( [Cost], CALCULATE ( [Form Count], KEEPFILTERS ( Campaigns[Channel] <> "Email" ) ) )
+		formatString: #,##0\ "₽"
+		displayFolder: Ratios
+		lineageTag: 47b4b135-bfc3-53a5-ac3f-45650d4dbc6c
+
+	measure 'Cost per Lead' = DIVIDE ( [Cost], CALCULATE ( [Attributed Leads], KEEPFILTERS ( Campaigns[Channel] <> "Email" ) ) )
+		formatString: #,##0\ "₽"
+		displayFolder: Ratios
+		lineageTag: 71521ddf-fae4-50e4-b40d-0d00004a8918
+
+	/// Blank when a campaign has no deals. A zero would read as free.
+	measure 'Cost per Deal' = DIVIDE ( [Cost], CALCULATE ( [Attributed Deals], KEEPFILTERS ( Campaigns[Channel] <> "Email" ) ) )
+		formatString: #,##0\ "₽"
+		displayFolder: Ratios
+		lineageTag: dcba1c41-70d5-5f3d-9732-a9684bf2c9a7
+
+	/// Advertising as a share of the known contract value. An upper bound, because most prices are still missing.
+	measure 'Cost Share of Contracts %' = DIVIDE ( [Cost], [Contract Value] )
+		formatString: 0.0%
+		displayFolder: Ratios
+		lineageTag: f7e5366f-6828-5bc3-8d9c-0098f883b60f
+
+	/// Subtitle of the chart with the cost per deal. A bar that stands on three deals looks as solid as a bar that
+	/// stands on a hundred, and a strategy without deals has no bar at all. So the counts are written above them.
+	measure 'Deals Behind the Bars' =
+			VAR Paid = FILTER ( VALUES ( Campaigns[Strategy] ), NOT ISBLANK ( [Cost] ) )
+			RETURN
+			    "Deals: "
+			        & CONCATENATEX ( Paid, Campaigns[Strategy] & " " & ( [Attributed Deals] + 0 ), ", ", [Attributed Deals], DESC )
+		displayFolder: Chart helpers
+		lineageTag: 9870489a-2e61-5cb3-a222-df44ca138d29
+
+	/// Title of a chart. It is calculated, so the sliders and filters cannot turn it into a lie.
+	measure 'Attribution Headline' =
+			"The website form adds " & FORMAT ( DIVIDE ( [Leads by Form], [Leads by Tag] ), "0%", "en-US" )
+			    & " to what the CRM knows by itself"
+		displayFolder: Chart helpers
+		lineageTag: 41d71859-dac0-5850-b1e9-a396904022e7
+
+	/// Title of a chart, calculated for the same reason.
+	measure 'Lead Cost Headline' =
+			VAR Cheapest = TOPN ( 1, FILTER ( VALUES ( Campaigns[Strategy] ), NOT ISBLANK ( [Cost per Lead] ) ), [Cost per Lead], ASC )
+			RETURN
+			    "The cheapest lead: " & MAXX ( Cheapest, Campaigns[Strategy] ) & ", "
+			        & FORMAT ( MAXX ( Cheapest, [Cost per Lead] ), "#,##0", "en-US" ) & " ₽"
+		displayFolder: Chart helpers
+		lineageTag: 4ed49198-c72d-5bfd-bb66-ab1de0a6f8f7
+
+	measure 'Funnel Value' =
+			SWITCH (
+			    SELECTEDVALUE ( Funnel[Stage] ),
+			    "Forms", [Form Count],
+			    "Leads", [Attributed Leads],
+			    "Deals", [Attributed Deals]
+			)
+		formatString: #,##0
+		displayFolder: Chart helpers
+		lineageTag: 288f7aae-7880-503d-8651-2bcf5f12d19d
+
+	measure 'Attribution Value' =
+			SWITCH (
+			    SELECTEDVALUE ( 'Attribution Result'[Result] ),
+			    "By the CRM tag", [Leads by Tag],
+			    "By the website form", [Leads by Form],
+			    "Not found", [Unattributed Leads]
+			)
+		formatString: #,##0
+		displayFolder: Chart helpers
+		lineageTag: e1a3e7da-1ef6-5cbc-9f9a-1b7c0a620a5d
+
+	column Measures
+		dataType: string
+		isHidden
+		lineageTag: 6ef0d51e-1aba-541d-85c8-5dd590a11c70
+		summarizeBy: none
+		sourceColumn: Measures
+
+		annotation SummarizationSetBy = User
+
+	partition _Measures = m
+		mode: import
+		source =
+				let
+				    Source = #table(type table [Measures = text], {})
+				in
+				    Source
+
+	annotation PBI_ResultType = Table
+

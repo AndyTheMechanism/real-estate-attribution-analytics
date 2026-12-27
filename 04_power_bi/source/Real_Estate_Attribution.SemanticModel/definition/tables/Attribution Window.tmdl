@@ -1,0 +1,25 @@
+table 'Attribution Window'
+	lineageTag: 9f7595b4-992b-54c5-bb8e-1877c539a774
+
+	/// How old a form may be, in days. 30 when nothing is chosen.
+	measure 'Attribution Window Value' = SELECTEDVALUE ( 'Attribution Window'[Attribution Window], 30 )
+		formatString: 0
+		lineageTag: ee461fde-06f0-55c0-8f36-9163f6480b91
+
+	column 'Attribution Window'
+		formatString: 0
+		lineageTag: 768d8144-b814-591a-84dc-cb0ec96db6d3
+		summarizeBy: none
+		sourceColumn: [Value]
+
+		extendedProperty ParameterMetadata =
+				{
+				  "version": 0
+				}
+
+		annotation SummarizationSetBy = User
+
+	partition 'Attribution Window' = calculated
+		mode: import
+		source = GENERATESERIES ( 1, 30, 1 )
+

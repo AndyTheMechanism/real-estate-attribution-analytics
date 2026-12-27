@@ -1,0 +1,28 @@
+model Model
+	culture: en-US
+	defaultPowerBIDataSourceVersion: powerBI_V3
+	discourageImplicitMeasures
+	sourceQueryCulture: en-US
+	dataAccessOptions
+		legacyRedirects
+		returnErrorValuesAsNull
+
+annotation __PBI_TimeIntelligenceEnabled = 0
+
+annotation PBI_QueryOrder = ["DataFolder", "ReportStart", "_files", "ReadCsv", "CleanTag", "Budget", "Forms", "Leads", "Deals", "Campaigns", "_forms", "_crm_leads", "_known_campaigns", "_last_form", "_Measures"]
+
+annotation PBI_ProTooling = ["DevMode"]
+
+ref table Budget
+ref table Forms
+ref table Leads
+ref table Deals
+ref table Campaigns
+ref table Calendar
+ref table 'Attribution Window'
+ref table Funnel
+ref table 'Attribution Result'
+ref table _Measures
+
+ref cultureInfo en-US
+

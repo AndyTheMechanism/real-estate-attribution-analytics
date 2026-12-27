@@ -1,0 +1,57 @@
+table Calendar
+	lineageTag: b37321f4-6e30-5e9d-813b-6a543b2d2ea1
+	dataCategory: Time
+
+	column Date
+		dataType: dateTime
+		isKey
+		formatString: yyyy-mm-dd
+		lineageTag: b224de37-c7b3-57ff-b2bd-f17bdc227272
+		summarizeBy: none
+		isNameInferred
+		sourceColumn: [Date]
+
+		annotation SummarizationSetBy = User
+
+	column Month
+		dataType: string
+		lineageTag: 10a5947f-608e-5a83-b1fc-9b398b5eed49
+		summarizeBy: none
+		isNameInferred
+		sourceColumn: [Month]
+		sortByColumn: 'Month Start'
+
+		annotation SummarizationSetBy = User
+
+	column 'Month Start'
+		dataType: dateTime
+		isHidden
+		formatString: yyyy-mm-dd
+		lineageTag: f599b74a-00de-50bd-b864-58b2f69a03f5
+		summarizeBy: none
+		isNameInferred
+		sourceColumn: [Month Start]
+
+		annotation SummarizationSetBy = User
+
+	/// Monday of the week the day belongs to.
+	column Week
+		dataType: dateTime
+		formatString: d mmm
+		lineageTag: 65fd0ca3-1bb7-5e02-bb9c-a3dfd6a7d52a
+		summarizeBy: none
+		isNameInferred
+		sourceColumn: [Week]
+
+		annotation SummarizationSetBy = User
+
+	partition Calendar = calculated
+		mode: import
+		source =
+				ADDCOLUMNS (
+				    CALENDAR ( MIN ( Budget[date] ), MAX ( Budget[date] ) ),
+				    "Month", FORMAT ( [Date], "MMMM yyyy", "en-US" ),
+				    "Month Start", DATE ( YEAR ( [Date] ), MONTH ( [Date] ), 1 ),
+				    "Week", [Date] - WEEKDAY ( [Date], 3 )
+				)
+
