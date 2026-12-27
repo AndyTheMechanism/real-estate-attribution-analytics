@@ -1,0 +1,9 @@
+# Power BI keeps the loaded data and the settings of one person here.
+**/.pbi/
+
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+.idea/
+.vscode/
+.DS_Store
