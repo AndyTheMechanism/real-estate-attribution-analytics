@@ -182,7 +182,7 @@ The rules, with all the borderline cases, are in [`attribution.md`](05_docs/attr
 | `01_data/` | four exports and `truth.csv` with the right answers, which the report never reads |
 | `02_scripts/generate_data.py` | invents the developer, its ads and its clients |
 | `03_notebooks/eda.ipynb` | second calculation, right answers, comparison with the report |
-| `04_power_bi/` | the report, its dark theme, the query `check.dax` with its saved result, and the same report as text in `source` |
+| `04_power_bi/` | the report, the same with Russian labels in `Real_Estate_Attribution_ru.pbix`, the dark theme for both, the query `check.dax` with its saved result, and the English report as text in `source` |
 | `05_docs/attribution.md` | the rules for finding the campaign of a lead |
 
 The first version of this project appeared in April 2026. In December I rebuilt it from scratch
